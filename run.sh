@@ -55,6 +55,26 @@ container_id() {
   fi
 }
 
+# The repository this script runs from, as owner/name. Each container is
+# labelled with it when created.
+repo_name() {
+  git remote get-url origin 2>/dev/null | sed -E 's#^.*github\.com[:/]##; s#\.git$##'
+}
+
+# Refuse to touch a container another dotfiles repository built: opening it from
+# here would hand it this folder's .env. A container with no label was created
+# before labels existed and is let through.
+check_owner() {
+  local cid owner
+  cid=$(container_id all)
+  [ -z "$cid" ] && return 0
+  owner=$(docker inspect --format '{{ index .Config.Labels "dotfiles.repo" }}' "$cid" 2>/dev/null)
+  if [ -n "$owner" ] && [ "$owner" != "$(repo_name)" ]; then
+    echo "Error: devcontainer \"$ID\" was built from $owner. Run this from that folder." >&2
+    exit 1
+  fi
+}
+
 # Look up the host port mapped to the given container port (e.g. 8001 -> 49152).
 host_port() {
   docker port "$1" "$2" 2>/dev/null | head -1 | sed 's/.*://'
@@ -155,6 +175,7 @@ build_container() {
   local cid
   cid=$(docker run --privileged -d \
       --name "$CTR_NAME" \
+      --label "dotfiles.repo=$(repo_name)" \
       -v /var/run/docker.sock:/var/run/docker.sock \
       -v "$data_dir":/home/codespace/data \
       "${publish[@]}" \
@@ -259,6 +280,8 @@ fi
 
 IMAGE="devcontainer:${ID}"
 CTR_NAME="devcontainer-${ID}"
+
+check_owner
 
 case "$COMMAND" in
   up)
