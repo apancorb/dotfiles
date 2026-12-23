@@ -34,3 +34,13 @@ if ! gh auth status -h github.com > /dev/null 2>&1; then
   GH_BROWSER=true gh auth login -h github.com -p https -w \
     || echo "Warning: GitHub login failed. Run: gh auth login -h github.com -p https -w"
 fi
+
+# --- First login only: clone this dotfiles repo into the home folder ---
+# To re-run: rm ~/.first-login-done and open a new shell. A clone that is
+# already there is left alone.
+[ -f "$HOME/.first-login-done" ] && return 0
+touch "$HOME/.first-login-done"
+
+[ -d "$HOME/dotfiles/.git" ] \
+  || git -C "$HOME" clone https://github.com/apancorb/dotfiles.git \
+  || echo "Warning: failed to clone dotfiles"

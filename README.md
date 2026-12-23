@@ -32,6 +32,8 @@ The first container gets host port `8001` for HTTP. While it holds that port, la
 
 Each container signs in to exactly one GitHub account, over HTTPS with the GitHub CLI. The first shell in a freshly built container asks you to sign in (`gh auth login -h github.com -p https -w`: it prints a code to enter at https://github.com/login/device). Use a browser that is signed in to the account the container is for. Git uses that login through the credential helper in [git/.gitconfig](git/.gitconfig), so clone with `https://github.com/...` addresses.
 
+The first shell also clones this repo into `~/dotfiles` inside the container ([bash/.bash_first_login](bash/.bash_first_login)), so changes to it can be made and pushed from there. To run that step again: `rm ~/.first-login-done` and open a new shell.
+
 ## Claude Code
 
 The image installs Claude Code and ships three files into `~/.claude`:

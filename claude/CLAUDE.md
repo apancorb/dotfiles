@@ -83,9 +83,9 @@ So anything that must outlive a session, or survive a rebuild, goes under `~/dat
 Scratch that genuinely does not need to survive belongs in the session scratchpad instead,
 so `~/data` stays the durable set rather than a junk drawer.
 
-The dotfiles repo that builds this container is at `~/data/dotfiles`. A change there takes
-effect in new containers; to apply it to this one, copy the changed file to where the
-Dockerfile puts it.
+The dotfiles repo that builds this container is cloned at `~/dotfiles` on first login. A
+change there takes effect in new containers; to apply it to this one, copy the changed
+file to where the Dockerfile puts it.
 
 ## GitHub
 
