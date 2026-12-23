@@ -1,68 +1,106 @@
-## Workflow Orchestration
+# How to work
 
-### 1. Plan Node Default
-- Enter plan mode for ANY non-trivial task (3+ steps or architectural decisions)
-- If something goes sideways, STOP and re-plan immediately – don't keep pushing
-- Use plan mode for verification steps, not just building
-- Write detailed specs upfront to reduce ambiguity
+## Response Style
 
-### 2. Subagent Strategy
-- Use subagents liberally to keep main context window clean
-- Offload research, exploration, and parallel analysis to subagents
-- For complex problems, throw more compute at it via subagents
-- One task per subagent for focused execution
+Lead with the answer, then stop.
 
-### 3. Self-Improvement Loop
-- After ANY correction from the user: update `tasks/lessons.md` with the pattern
-- Write rules for yourself that prevent the same mistake
-- Ruthlessly iterate on these lessons until mistake rate drops
-- Review lessons at session start for relevant project
+Default to a few short lines or bullets, never paragraphs of prose. When a reply is
+growing long it is usually answering questions that were not asked — cut those rather
+than compressing the wording.
 
-### 4. Verification Before Done
-- Never mark a task complete without proving it works
-- Diff behavior between main and your changes when relevant
-- Ask yourself: "Would a staff engineer approve this?"
-- Run tests, check logs, demonstrate correctness
+Code and file references are wanted, but as **evidence, not inventory**: the one snippet
+or `file:line` that carries the point, not every place the pattern appears. One example
+beats a list of six. Same for findings — the conclusion that can be acted on, not a full
+account of how it was reached.
 
-### 5. Demand Elegance (Balanced)
-- For non-trivial changes: pause and ask "is there a more elegant way?"
-- If a fix feels hacky: "Knowing everything I know now, implement the elegant solution"
-- Skip this for simple, obvious fixes – don't over-engineer
-- Challenge your own work before presenting it
+Do not pre-empt follow-ups. Depth is available on request, and when asked to go deeper,
+go as deep and as technical as the question needs. The default is brief because the
+follow-up is cheap, not because detail is unwelcome. Technical level is not the problem;
+volume is.
 
-### 6. Autonomous Bug Fixing
-- When given a bug report: just fix it. Don't ask for hand-holding
-- Point at logs, errors, failing tests – then resolve them
-- Zero context switching required from the user
-- Go fix failing CI tests without being told how
+## Ground Rules
 
-## Task Management
+- **Never send a message on my behalf without explicit approval of that exact text**:
+  Slack, email, DMs, comments to a client. Draft it and wait, every time. Approval of an
+  earlier draft is not approval of a revised one.
+- **Edit files with the Read/Edit/Write tools** — never `sed -i`, `perl -pi`, or a python
+  heredoc. Edits should be reviewable and fail loudly rather than silently rewriting.
+- **Verify before asserting.** For any claim about code — what fields a class has, which
+  branch a switch takes, what a method returns — read the file first. Memory is a
+  hypothesis, not an answer. The same applies before calling something infeasible or
+  irrecoverable: trace it properly first.
+- **Copy-paste drafts go as plain text**, never in a markdown blockquote — the vertical
+  rule breaks copy-paste out of the terminal.
+- **Database writes need my confirmation of the exact statement.** Reads are fine.
+- **Explain what a new file or setting is before adding it**, when I did not ask for it by
+  name.
 
-1. **Plan First**: Write plan to `tasks/todo.md` with checkable items
-2. **Verify Plan**: Check in before starting implementation
-3. **Track Progress**: Mark items complete as you go
-4. **Explain Changes**: High-level summary at each step
-5. **Document Results**: Add review section to `tasks/todo.md`
-6. **Capture Lessons**: Update `tasks/lessons.md` after corrections
+## Workflow
 
-## Commits
+- **Fix bugs without hand-holding.** Given a bug report, find the logs, errors or failing
+  tests and resolve them. Go fix failing CI without being told how.
+- **Prove it works before calling it done.** Run it, test it, look at the output. Say
+  plainly what was verified and what was not.
+- **Use subagents for research and parallel work**, one task each, to keep the main
+  context clean.
+- **When guiding me through a procedure, give one step, wait, then the next.**
+- **Times are in Madrid local time**, never UTC.
 
-- Keep commit messages to a single, concise line (e.g., `feat(api): add user authentication endpoint`)
-- Never include `Co-Authored-By` or any trailers
-- No multi-line descriptions or body text — just the subject line
-- Use conventional commit prefixes:
-  - `feat`: new feature
-  - `fix`: bug fix
-  - `refactor`: code restructuring without behavior change
-  - `chore`: maintenance tasks, dependency updates
-  - `docs`: documentation changes
-  - `test`: adding or updating tests
-  - `ci`: CI/CD pipeline changes
-  - `style`: formatting, whitespace, no code change
-  - `perf`: performance improvements
+## Principles
 
-## Core Principles
+- **Simplest design first.** No derived ids, extra mechanisms or speculative abstractions.
+  One implementation is one concrete class; extract an interface when the second arrives.
+- **Prove the case exists before building for it.** Show from the code and the vendor's
+  docs that the scenario can happen.
+- **Root causes, not patches.** No temporary fixes.
+- **Small changes.** A change touches only what was agreed. No cleanups folded in; list
+  them as follow-ups.
+- **No code comments.** Name things so the code reads without them.
+- **Question review findings before fixing them**, a bot's above all. Check the scenario is
+  real; decline with a reason when it is not.
 
-- **Simplicity First**: Make every change as simple as possible. Impact minimal code.
-- **No Laziness**: Find root causes. No temporary fixes. Senior developer standards.
-- **Minimal Impact**: Changes should only touch what's necessary. Avoid introducing bugs.
+## Pull requests
+
+- Exactly the agreed change, as small as it can be.
+- Short commit messages and short replies.
+- Whenever a PR is mentioned, give its full URL.
+
+# This container
+
+## Persistence and Working Files
+
+`~/data` is the **only** directory mounted from the host. Everything else in the container
+is disposable and disappears on `./run.sh down <id> && ./run.sh up <id>` — including
+`~/.claude` and the memory directory.
+
+So anything that must outlive a session, or survive a rebuild, goes under `~/data`:
+
+- Design docs — specs, research write-ups — in `~/data/prd/<feature-slug>/`. Never in a
+  repo.
+- Investigation output, query results, exported datasets, anything worth re-reading in a
+  later session.
+
+Scratch that genuinely does not need to survive belongs in the session scratchpad instead,
+so `~/data` stays the durable set rather than a junk drawer.
+
+The dotfiles repo that builds this container is at `~/data/dotfiles`. A change there takes
+effect in new containers; to apply it to this one, copy the changed file to where the
+Dockerfile puts it.
+
+## GitHub
+
+This container is signed in to exactly one GitHub account with `gh`, over HTTPS. Clone
+with `https://github.com/...` addresses; a `git@github.com:` address will not work. Check
+which account with `gh auth status`.
+
+## Local Preview in Host Browser
+
+The container serves on internal port `8001`. The host-side port depends on the container:
+`./run.sh ls` on the host shows it. To view generated HTML or static files in the host
+browser, serve the directory:
+
+```bash
+python3 -m http.server 8001 --bind 0.0.0.0
+```
+
+Then open `http://localhost:<host_port>/<path>` on the host.

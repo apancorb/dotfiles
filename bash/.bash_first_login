@@ -1,0 +1,36 @@
+# Sourced by every login shell via ~/.profile, but it only acts in the shell
+# that `./run.sh` opens, which is marked with DEVCONTAINER_LOGIN. Unsetting the
+# mark keeps child processes (Claude Code's own shells, for one) from running
+# all of this again. GitHub goes over HTTPS with the gh login (credential
+# helper in git/.gitconfig).
+
+[ -z "$DEVCONTAINER_LOGIN" ] && return 0
+unset DEVCONTAINER_LOGIN
+
+# The terminal of this shell, for claude/tab_status.sh: hook processes have no
+# terminal of their own to write to.
+[ -t 0 ] && export DEVCONTAINER_TTY="$(tty)"
+
+# This container signs in to GitHub with gh, never with a token. gh puts a
+# GH_TOKEN or GITHUB_TOKEN in the environment ahead of its own login, so one
+# left over from an old .env line breaks every gh and git call once it expires.
+# Drop both for this shell and everything started from it.
+unset GH_TOKEN GITHUB_TOKEN
+
+# --- Every login: sign in to GitHub if needed ---
+# The gh login is not kept across rebuilds. Without a terminal to show the
+# device code there is nothing to do here.
+if ! gh auth status -h github.com > /dev/null 2>&1; then
+  if [ ! -t 0 ]; then
+    echo "GitHub: not signed in. Run: gh auth login -h github.com -p https -w"
+    return 0
+  fi
+  echo "GitHub: not signed in."
+  echo "  1. Open https://github.com/login/device in a browser on the Mac, signed in"
+  echo "     to the GitHub account this container is for."
+  echo "  2. Type the one-time code shown below, approve, then press Enter here."
+  # The container has no graphical browser, and gh would otherwise start lynx
+  # inside the terminal. `true` makes "open the browser" do nothing.
+  GH_BROWSER=true gh auth login -h github.com -p https -w \
+    || echo "Warning: GitHub login failed. Run: gh auth login -h github.com -p https -w"
+fi

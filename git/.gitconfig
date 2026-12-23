@@ -3,3 +3,6 @@
     email = 48168255+apancorb@users.noreply.github.com
 [push]
     autoSetupRemote = true
+# GitHub goes over HTTPS with the gh login (`gh auth login -h github.com -p https -w`).
+[credential "https://github.com"]
+    helper = !gh auth git-credential

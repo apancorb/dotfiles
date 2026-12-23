@@ -1,11 +1,25 @@
 #!/bin/bash
 
+# Stop Docker Desktop printing its "What's next" tips after each command.
+export DOCKER_CLI_HINTS=false
+
+# The id and the globals derived from it (see arg parsing at the bottom).
+ID=""
+COMMAND=""
+IMAGE=""
+CTR_NAME=""
+
 # Display usage instructions
 usage() {
-  echo "Usage: $0 [--help] [up|down]"
-  echo "  --help: Display usage instructions"
-  echo "  up: Bring up devcontainer if not running"
-  echo "  down: Delete the devcontainer if it exists"
+  echo "Usage: $0 <id>           Open a shell in that devcontainer (start it if stopped)"
+  echo "       $0 up <id>        Build and start a devcontainer with that id"
+  echo "       $0 down <id>      Delete that devcontainer"
+  echo "       $0 ls             List all devcontainers, running or stopped"
+  echo "       $0 --help         Display usage instructions"
+  echo
+  echo "  id names the container (devcontainer-<id>) and its image (devcontainer:<id>),"
+  echo "  for example \"work\" or a client's name. The first container gets host port"
+  echo "  8001 for HTTP; later ones get a random port, shown by ls."
 }
 
 # Update changes from remote repository
@@ -17,139 +31,167 @@ update_repository() {
   git pull origin main
 }
 
-# Start sshd and fix Docker socket permissions inside the container
+# Enable PulseAudio with TCP support for audio forwarding to container
+enable_pulseaudio() {
+  if ! command -v pulseaudio &> /dev/null; then
+    echo "PulseAudio not found. Installing via Homebrew..."
+    if ! command -v brew &> /dev/null; then
+      echo "Error: Homebrew is not installed. Please install Homebrew."
+      exit 1
+    fi
+    brew install pulseaudio
+  fi
+  if ! pulseaudio --check 2>/dev/null; then
+    pulseaudio --load="module-native-protocol-tcp auth-anonymous=1" --exit-idle-time=-1 --daemon
+  fi
+}
+
+# Resolve container id by exact name. Pass "all" to include stopped containers.
+container_id() {
+  if [ "$1" = "all" ]; then
+    docker ps -aq --filter "name=^${CTR_NAME}$"
+  else
+    docker ps -q --filter "name=^${CTR_NAME}$"
+  fi
+}
+
+# Look up the host port mapped to the given container port (e.g. 8001 -> 49152).
+host_port() {
+  docker port "$1" "$2" 2>/dev/null | head -1 | sed 's/.*://'
+}
+
+# Fix Docker socket permissions inside the container
 prepare_container() {
   docker exec "$1" sudo sh -c '
-    service ssh start
     usermod -aG docker codespace
     chown root:docker /var/run/docker.sock
     chmod 660 /var/run/docker.sock
   '
 }
 
-# Install the host user's public key into the container's authorized_keys
-install_ssh_pubkey() {
-  local container_id="$1"
-  local pubkey="${SSH_PUBKEY:-$HOME/.ssh/id_ed25519.pub}"
-  if [ ! -f "$pubkey" ]; then
-    echo "Error: public key not found at $pubkey. Run 'ssh-keygen -t ed25519' or set SSH_PUBKEY."
-    exit 1
-  fi
-  docker cp "$pubkey" "$container_id":/tmp/pubkey.tmp
-  docker exec "$container_id" sudo sh -c '
-    cat /tmp/pubkey.tmp >> /home/codespace/.ssh/authorized_keys
-    rm /tmp/pubkey.tmp
-    chown -R codespace:codespace /home/codespace/.ssh
-    chmod 700 /home/codespace/.ssh
-    chmod 600 /home/codespace/.ssh/authorized_keys
-  '
+# Print connection info for the user
+print_connection_info() {
+  local http_port="$1"
+  echo
+  echo "Devcontainer \"$ID\" running:"
+  echo "  Shell: ./run.sh $ID"
+  echo "  HTTP:  http://localhost:${http_port}"
+  echo
 }
 
-# Make .env vars visible to SSH sessions (sshd scrubs its own env on login,
-# but PAM sources /etc/environment for every session it sets up).
-install_env_vars() {
-  local container_id="$1"
-  docker exec -i "$container_id" sudo sh -c '
-    grep -E "^[A-Za-z_][A-Za-z0-9_]*=" >> /etc/environment
-  ' < .env
-}
-
-# Register the container's SSH host key in the host's known_hosts so
-# clients with strict host key checking (e.g. Claude Code desktop app) can connect.
-register_host_key() {
-  mkdir -p "$HOME/.ssh"
-  touch "$HOME/.ssh/known_hosts"
-  ssh-keygen -R "[localhost]:8000" > /dev/null 2>&1
-  ssh-keyscan -p 8000 -H localhost >> "$HOME/.ssh/known_hosts" 2>/dev/null
-}
-
-# Connect to running devcontainer
+# Open a login shell in the running devcontainer.
+#
+# .env, when there is one, is read here on every connect, so a changed variable
+# only needs a new shell, not a rebuild. DEVCONTAINER_LOGIN marks this as the
+# shell a person opened, which is what bash/.bash_first_login waits for. The
+# terminal variables let programs inside see which terminal they are drawing to.
 connect_container() {
-  local container_id
-  container_id=$(docker ps -q --filter "ancestor=devcontainer")
-  prepare_container "$container_id"
-  if ! ssh devcontainer; then
-    echo "Error: Failed to login into the devcontainer."
-    exit 1
-  fi
+  local cid env_file=()
+  cid=$(container_id)
+  prepare_container "$cid"
+  [ -f .env ] && env_file=(--env-file .env)
+  docker exec -it \
+    -u codespace \
+    -w /home/codespace \
+    "${env_file[@]}" \
+    -e DEVCONTAINER_LOGIN=1 \
+    -e TERM -e COLORTERM -e LC_TERMINAL -e LC_TERMINAL_VERSION \
+    "$cid" bash -l
 }
 
 # Start devcontainer if it exists
 start_container() {
-  if [ -n "$(docker ps -q --filter ancestor=devcontainer)" ]; then
+  if [ -n "$(container_id)" ]; then
     connect_container
-  elif [ -n "$(docker ps -aq --filter ancestor=devcontainer)" ]; then
-    local container_id
-    container_id=$(docker ps -aq --filter "ancestor=devcontainer")
-    if ! docker start "$container_id" &> /dev/null; then
+  elif [ -n "$(container_id all)" ]; then
+    local cid
+    cid=$(container_id all)
+    if ! docker start "$cid" &> /dev/null; then
       echo "Error: Failed to start the devcontainer."
       exit 1
     fi
     # wait for the devcontainer to start before connecting
     sleep 2 && connect_container
   else
-    echo "Error: devcontainer does not exist, nothing to start."
+    echo "Error: devcontainer \"$ID\" does not exist, nothing to start."
     exit 1
   fi
 }
 
-# Bring up devcontainer if not running, otherwise, build the container
+# Build & run the devcontainer for $ID
 build_container() {
-  if [ -n "$(docker ps -aq --filter ancestor=devcontainer)" ]; then
-    echo "Error: devcontainer already exists, skipping build."
+  if [ -n "$(container_id all)" ]; then
+    echo "Error: devcontainer \"$ID\" already exists, skipping build."
     exit 1
   fi
   if [ -z "$HOME" ]; then
     echo "Error: \$HOME is not set."
     exit 1
   fi
-  local pubkey="${SSH_PUBKEY:-$HOME/.ssh/id_ed25519.pub}"
-  if [ ! -f "$pubkey" ]; then
-    echo "Error: public key not found at $pubkey. Run 'ssh-keygen -t ed25519' or set SSH_PUBKEY."
-    exit 1
-  fi
-  if [ ! -f .env ]; then
-    echo "Error: .env file not found. Copy .env.example to .env and customize."
-    exit 1
-  fi
-  if ! docker build -t devcontainer .; then
+  # --provenance=false: skip buildx attestation manifests. With them, the
+  # build produces a manifest list that Docker Desktop's legacy image store
+  # indexes (so `docker images` shows it) but `docker run` can't resolve,
+  # falling back to a Docker Hub pull. See docker/buildx#1813.
+  if ! docker build --provenance=false -t "$IMAGE" .; then
     echo "Error: Failed to build the devcontainer."
     exit 1
   fi
-  local container_id
-  container_id=$(docker run --privileged -d \
-      --platform linux/amd64 \
-      --env-file .env \
+
+  # Host port 8001 goes to whichever container asks first. While another one
+  # holds it, Docker's `0:` form picks a random free port.
+  local publish
+  if docker ps --format '{{.Ports}}' | grep -q ':8001->'; then
+    publish=(-p 0:8001)
+  else
+    publish=(-p 8001:8001)
+  fi
+
+  local cid
+  cid=$(docker run --privileged -d \
+      --name "$CTR_NAME" \
       -v /var/run/docker.sock:/var/run/docker.sock \
       -v "$HOME"/data:/home/codespace/data \
-      -p 8000:2222 \
-      -p 8001:8001 \
-      devcontainer)
-  if [ -z "$container_id" ]; then
+      "${publish[@]}" \
+      "$IMAGE")
+  if [ -z "$cid" ]; then
     echo "Error: Failed to run the devcontainer."
     exit 1
   fi
   sleep 2
-  install_ssh_pubkey "$container_id"
-  install_env_vars "$container_id"
-  prepare_container "$container_id"
-  register_host_key
+  prepare_container "$cid"
+  print_connection_info "$(host_port "$cid" 8001)"
+}
+
+# List every devcontainer, running or stopped, with its id and HTTP address
+list_containers() {
+  local rows name status port
+  rows=$(docker ps -a --filter "name=^devcontainer-" --format '{{.Names}}|{{.Status}}')
+  if [ -z "$rows" ]; then
+    echo "No devcontainers yet. Create one with: $0 up [id]"
+    return
+  fi
+  printf '%-16s %-28s %s\n' "ID" "STATUS" "HTTP"
+  while IFS='|' read -r name status; do
+    port=$(host_port "$name" 8001)
+    printf '%-16s %-28s %s\n' "${name#devcontainer-}" "$status" "${port:+http://localhost:$port}"
+  done <<< "$rows"
 }
 
 # Delete the devcontainer if it exists
 delete_container() {
-  local container_id
-  container_id=$(docker ps -aq --filter "ancestor=devcontainer")
-  if [ -z "$container_id" ]; then
-    echo "Error: devcontainer does not exist, nothing to delete."
+  local cid
+  cid=$(container_id all)
+  if [ -z "$cid" ]; then
+    echo "Error: devcontainer \"$ID\" does not exist, nothing to delete."
     exit 1
   fi
-  if ! docker rm -f "$container_id" > /dev/null; then
+  if ! docker rm -f "$cid" > /dev/null; then
     echo "Error: Failed to remove the devcontainer"
     exit 1
   fi
 }
 
+# --- arg parsing ---
 while [[ "$#" -gt 0 ]]; do
   case "$1" in
     --help)
@@ -168,17 +210,62 @@ while [[ "$#" -gt 0 ]]; do
 done
 
 if [[ "$#" -gt 0 ]]; then
-  if [[ "$1" == "up" ]]; then
-    update_repository
-    build_container
-  elif [[ "$1" == "down" ]]; then
-    delete_container
-  else
-    echo "Invalid argument. Argument must be 'up' or 'down'."
-    usage
+  case "$1" in
+    up|down) COMMAND="$1"; shift ;;
+    ls)
+      if [[ "$#" -gt 1 ]]; then
+        echo "Error: ls takes no arguments." >&2
+        usage
+        exit 1
+      fi
+      list_containers
+      exit 0
+      ;;
+  esac
+fi
+
+if [[ "$#" -gt 0 ]]; then
+  ID="$1"
+  shift
+fi
+
+if [[ "$#" -gt 0 ]]; then
+  echo "Error: unexpected argument: $1" >&2
+  usage
+  exit 1
+fi
+
+if [ -z "$ID" ]; then
+  if [ -n "$COMMAND" ]; then
+    echo "Error: \"$COMMAND\" needs an id, for example: $0 $COMMAND work" >&2
     exit 1
   fi
-else
-  update_repository
-  start_container
+  usage
+  echo
+  list_containers
+  exit 0
 fi
+
+if ! [[ "$ID" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]]; then
+  echo "Error: invalid id \"$ID\". Must start with a letter/digit and contain only [a-zA-Z0-9_.-]." >&2
+  exit 1
+fi
+
+IMAGE="devcontainer:${ID}"
+CTR_NAME="devcontainer-${ID}"
+
+case "$COMMAND" in
+  up)
+    enable_pulseaudio
+    update_repository
+    build_container
+    ;;
+  down)
+    delete_container
+    ;;
+  "")
+    enable_pulseaudio
+    update_repository
+    start_container
+    ;;
+esac
