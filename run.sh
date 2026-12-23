@@ -146,11 +146,17 @@ build_container() {
     publish=(-p 8001:8001)
   fi
 
+  # Each container gets its own folder under ~/data on the Mac, so one
+  # container's files are not visible to another. Created here so it belongs
+  # to the Mac user and not to root.
+  local data_dir="$HOME/data/$ID"
+  mkdir -p "$data_dir"
+
   local cid
   cid=$(docker run --privileged -d \
       --name "$CTR_NAME" \
       -v /var/run/docker.sock:/var/run/docker.sock \
-      -v "$HOME"/data:/home/codespace/data \
+      -v "$data_dir":/home/codespace/data \
       "${publish[@]}" \
       "$IMAGE")
   if [ -z "$cid" ]; then

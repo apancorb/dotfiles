@@ -24,4 +24,6 @@ The first container gets host port `8001` for HTTP. While it holds that port, la
 
 `./run.sh <id>` opens the shell with `docker exec`; there is no SSH server and no key to set up. Secrets go in `.env` (copy [.env.example](.env.example)); the file is optional and is read on every connect, so a changed variable only needs a new shell.
 
+Each container has its own folder on the Mac, `~/data/<id>`, mounted at `~/data` inside it. It is the only thing that survives `./run.sh down`, and no other container can see it.
+
 GitHub inside the container goes over HTTPS with the GitHub CLI login, one account per container. The first shell in a freshly built container asks you to sign in (`gh auth login -h github.com -p https -w`: it prints a code to enter at https://github.com/login/device), then runs a one-time bootstrap script ([bash/.bash_first_login](bash/.bash_first_login)) that clones this repo into `~/dotfiles`. Git uses that login through the credential helper in [git/.gitconfig](git/.gitconfig), so clone with `https://github.com/...` addresses. To retry the bootstrap manually: `rm ~/.first-login-done` and open a new shell.
